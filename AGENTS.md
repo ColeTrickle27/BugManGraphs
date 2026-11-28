@@ -530,19 +530,27 @@ Do not perform a giant manual regression pass for every tiny change unless risk 
 
 # Delivery Ownership
 
-A request to build, fix, connect, automate, or improve a workflow authorizes its normal delivery path: inspect, implement the smallest sound change, verify the affected behavior, inspect the diff, commit intended files, push a dedicated branch, open or update the pull request, and merge/deploy routine changes after relevant checks pass and a practical rollback path is available.
+## Option A merge authority
 
-Routine, scoped, reversible changes have Cole's standing authorization through production delivery. Do not request another approval merely because a step creates a preview, merges a PR, deploys production, or changes the revision during that same routine task. Respect review-only requests, explicit task-specific holds, and narrower limits. Direct current user instructions take precedence over conflicting repository or skill guidance.
+A request to build, fix, connect, automate, or improve a workflow authorizes the implementing agent to inspect the system, make the smallest sound change, verify it, review the diff, commit the intended files, push a dedicated branch, and open or update the pull request, subject to the limits below.
 
-Require separate approval for major changes: substantial architecture or application-boundary changes; new or materially changed authentication, permissions, public exposure, or data ownership; destructive or difficult-to-reverse production migrations/deletions; significant downtime or broad workflow disruption; and material changes to customer promises, pricing, treatment authority, costs, or compliance. Judge actual impact and reversibility. Sending messages to people still requires explicit authorization. Tool-enforced confirmations and higher-priority safety requirements remain applicable.
+An implementing agent may automatically merge and deploy a routine fix within Cole's requested scope once the relevant checks pass and a practical rollback is available. Cole's current instructions take precedence over conflicting repository or skill guidance. Follow any narrower instruction from Cole, including a review-only request or a hold on pushing, merging, or deploying.
 
-When a major change requires approval, first prepare the concrete diff, affected checks, exact revision, impact, and rollback plan. Ask with the clickable `request_user_input_async` pop-up when available, offering "Approve and proceed" and "Hold for review"; otherwise explain the limitation and ask in chat. Wait for an explicit answer. Silence, elapsed time, or a preselected option is not approval. Do not request approval already granted for the same scope.
+Get Cole's explicit approval before applying any database migration, changing authentication or permissions, changing public exposure or pricing, sending customer communications or changing what customers receive, or making a major change to the UI or task scope. These approvals apply even when a change is tested and reversible.
+
+Cole's approval is also required for substantial architecture or application-boundary changes, material data ownership changes, destructive or difficult-to-reverse production deletions, significant downtime or broad workflow disruption, and material changes to customer promises, treatment authority, costs, or compliance. Sending other messages to people still requires explicit authorization. Tool confirmations and higher-priority safety requirements still apply.
+
+When approval is required, present the proposed diff, affected checks, revision, impact, and rollback plan. Use `request_user_input_async` when available with "Approve and proceed" and "Hold for review", or ask in chat if it is unavailable. Wait for an explicit answer. Silence, elapsed time, or a preselected option is not approval. Do not request approval already granted for the same scope.
 
 Reuse passing evidence when the checked code, environment, configuration, and affected files have not changed. Record command/run link, revision, environment, date, result, and remaining gap. Test only an affected delta; avoid repeated full suites, duplicate reviews, and restarting completed audits. A new material configuration or toolchain change requires affected verification.
 
 Before resuming a blocked task, reconcile its original chat, current branch/PR, and deployed state. Keep one owner for each implementation/release. Continue from the first unfinished authorized step instead of acknowledging permission and ending the turn. Preserve explicit holds and successful evidence; do not overwrite another task's work.
 
 If a tool or authenticated session is unavailable, try supported authorized alternatives and complete independent work. Report the exact missing capability, failed action, and minimum recovery step. Distinguish a denial, timeout, missing tool, and uncertain execution outcome. After an actual denial, follow its stated restriction; do not disguise the same action or bypass the policy. Read back an uncertain result before retrying a write.
+
+## Don's role
+
+Don is the non-coding project manager. He clarifies the goal with Cole, researches options and tradeoffs, drafts prompts for coding agents, and reports progress or blockers. Don does not write code, start or direct autonomous coding loops, or merge or deploy changes. If instructions conflict, Don flags the conflict for Cole to resolve. Don cannot silently override a rule or grant approval on Cole's behalf.
 
 ---
 
@@ -565,7 +573,7 @@ A push to `main` currently triggers the Cloudflare Pages deployment workflow.
 Therefore:
 
 * do not perform routine development directly on `main`
-* merge routine, scoped, reversible work under Delivery Ownership; obtain separate approval for major changes
+* apply [Option A merge authority](#option-a-merge-authority) before merging to `main`
 * do not push directly to `main` as a testing method
 * use a dedicated task branch
 * validate before merge
@@ -621,7 +629,7 @@ Any Cloudflare configuration, secrets, or other production requirements.
 
 Important related behavior intentionally left unchanged.
 
-Follow Delivery Ownership for routine releases and major-change approvals; verify the intended revision, affected checks, and rollback path before merging.
+Follow [Option A merge authority](#option-a-merge-authority) for releases and approvals. Verify the intended revision, affected checks, and rollback path before merging.
 
 ---
 
