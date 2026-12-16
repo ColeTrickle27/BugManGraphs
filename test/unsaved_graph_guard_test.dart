@@ -1,9 +1,57 @@
 import 'dart:async';
 import 'package:bugman_graphs/widgets/unsaved_graph_guard.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  for (final choice in [
+    'Clean',
+    'Stay',
+    'Discard and continue',
+    'Save and continue'
+  ]) {
+    testWidgets('root drawing keeps its route on Back: $choice', (t) async {
+      var exits = 0;
+      var saves = 0;
+      var dirty = choice != 'Clean';
+      final messenger = t.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'SystemNavigator.pop') exits++;
+        return null;
+      });
+      addTearDown(() =>
+          messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      await t.pumpWidget(MaterialApp(
+          home: UnsavedGraphGuard(
+              enabled: true,
+              hasChanges: () => dirty,
+              isSaving: () => false,
+              beforeExit: () {},
+              save: () async {
+                saves++;
+                dirty = false;
+                return true;
+              },
+              child: const Scaffold(body: Text('Saved drawing')))));
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      if (dirty) {
+        expect(exits, 0);
+        await t.tap(find.text(choice));
+        await t.pumpAndSettle();
+      }
+      expect(exits, choice == 'Stay' ? 0 : 1);
+      expect(saves, choice == 'Save and continue' ? 1 : 0);
+      // A platform that remains on the page must still have a usable editor
+      // and must guard the next unsaved edit.
+      expect(find.text('Saved drawing'), findsOneWidget);
+      dirty = true;
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(find.text('Unsaved changes'), findsOneWidget);
+    });
+  }
   for (final choice in ['Stay', 'Discard and continue', 'Save and continue']) {
     testWidgets('dirty back: $choice', (t) async {
       bool dirty = true;

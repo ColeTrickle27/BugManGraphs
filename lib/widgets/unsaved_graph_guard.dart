@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../services/unsaved_unload.dart';
 
 /// Guards the ordinary local editor; cloud draft recovery has its own boundary.
@@ -43,6 +44,9 @@ class _UnsavedGraphGuardState extends State<UnsavedGraphGuard> {
 
   Future<void> _requestExit(Object? result) async {
     if (_leaving) return;
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isCurrent) return;
+    if (route.isFirst && !canLeaveRootEditor) return;
     if (widget.isSaving()) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content:
@@ -84,7 +88,18 @@ class _UnsavedGraphGuardState extends State<UnsavedGraphGuard> {
           }
         }
       }
-      if (!mounted) return;
+      if (!mounted || !route.isCurrent) return;
+      // A Customer Files link opens the editor as the only Flutter route.
+      // Let the platform return to the previous page without removing it.
+      if (route.isFirst) {
+        _allowPop = true;
+        try {
+          await SystemNavigator.pop();
+        } finally {
+          _allowPop = false;
+        }
+        return;
+      }
       setState(() => _allowPop = true);
       await WidgetsBinding.instance.endOfFrame;
       if (mounted) Navigator.of(context).pop(result);
