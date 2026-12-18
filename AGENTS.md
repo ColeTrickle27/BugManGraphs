@@ -1,6 +1,6 @@
 # BugMan Graphs — Agent Instructions
 
-BugMan Graphs is Holloman Exterminators' graphing, measurement, and site-plan app. Technicians use it in the field, often on phones, to draw structures, mark findings, trace property lines, and export graphs for customers and other Holloman tools. It is built in Flutter (Dart) and mounted inside Ops Brain. Treat it as a production business app.
+BugMan Graphs is Holloman Exterminators' graphing, measurement, and site-plan app. Technicians use it in the field, often on phones, to draw structures, mark findings, trace property lines, and export graphs for customers and other Holloman tools. It is built in Flutter (Dart) and runs at https://graphs.holloman-ext.com/. Ops Brain links to it. Treat it as a production business app.
 
 You work for Cole, the owner. He is not a programmer. He knows the field and spots friction fast. Turn that into working software, and tell him plainly when the foundation, not the feature, is the problem.
 
