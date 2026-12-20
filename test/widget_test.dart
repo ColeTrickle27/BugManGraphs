@@ -797,12 +797,16 @@ void main() {
     expect(find.text('Save PNG to OpsBrain'), findsNothing);
     expect(find.text('Copy Structure to New Graph'), findsOneWidget);
 
-    // No BugMan Graphs portal is wired up for a bare _pumpEditor() session,
-    // so a "Save to Ops Brain" action warns instead of silently no-op-ing.
+    // A new job has no device copy yet, even before the first edit.
     await tester.tap(find.text('Save Graph to BugMan Graphs'));
-    await tester.pump();
-    expect(find.text('No changes to save'), findsOneWidget);
     await tester.pumpAndSettle();
+    expect(find.text('Graph saved on this device'), findsOneWidget);
+    await tester.tap(find.byTooltip('Save and share'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save Graph to BugMan Graphs'));
+    await tester.pumpAndSettle();
+    expect(
+        find.text('Already saved on this device. No changes.'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Canvas options'));
     await tester.pumpAndSettle();
@@ -833,8 +837,8 @@ void main() {
   }
 
   testWidgets(
-      'Graph File save is a no-op when clean, and reuses the same Ops '
-      'Brain key on repeat saves (item 10)', (tester) async {
+      'Save publishes an untouched job once and prompts before overwriting edits',
+      (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(910, 794);
     addTearDown(tester.view.reset);
@@ -861,13 +865,6 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // A brand new, untouched graph has nothing to save yet.
-    await chooseFileAction(tester, 'Save Graph to BugMan Graphs');
-    expect(find.text('No changes to save'), findsOneWidget);
-    expect(portal.saveCallCount, 0);
-
-    // Dirty the document, then Save creates the first Ops Brain file.
-    document.setLayer('trace', const GraphLayerState(visible: true));
     await chooseFileAction(tester, 'Save Graph to BugMan Graphs');
     expect(portal.saveExistingKeys, [null]);
     final openFolderAction = find.widgetWithText(TextButton, 'Open folder');
@@ -876,11 +873,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(openedUrls, [portal.customerFolderUrl]);
 
-    // Dirty it again and Save again -- same key gets overwritten (no
-    // conflict dialog appears the very first time a document that was
-    // just created this save round is re-saved with the same key... but
-    // once _portalKey is already set, a second dirty save must prompt).
-    document.setLayer('trace', const GraphLayerState(visible: false));
+    await chooseFileAction(tester, 'Save Graph to BugMan Graphs');
+    expect(
+        find.text('Already saved to Ops Brain. No changes.'), findsOneWidget);
+    expect(find.text('Save changes'), findsNothing);
+    expect(portal.saveExistingKeys, [null]);
+
+    document.setLayer('trace', const GraphLayerState(visible: true));
     await tester.tap(find.byTooltip('Save and share'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Save Graph to BugMan Graphs'));
@@ -889,6 +888,166 @@ void main() {
     await tester.tap(find.text('Overwrite Existing'));
     await tester.pumpAndSettle();
     expect(portal.saveExistingKeys, [null, portal.savedKey]);
+  });
+
+  final photoBytes = {
+    'full': image_lib.encodePng(image_lib.Image(width: 13, height: 11)),
+    'thumb': image_lib.encodePng(image_lib.Image(width: 5, height: 4)),
+  };
+
+  Future<GraphDocument> openDeviceDrawing(
+    WidgetTester tester,
+    MemoryGraphRepository repository,
+    _FakeBugManPortalService portal, {
+    String location = '9902',
+    String? portalKey,
+  }) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final original = GraphDocument(
+      customer: GraphCustomerInfo(
+        name: 'Synthetic drawing',
+        serviceAddress: '125 Synthetic Lane',
+        pestPacLocationNumber: location,
+        pestPacBillToNumber: '9901',
+        serviceType: 'Inspection',
+        createdBy: 'Widget Test',
+      ),
+      wallSegments: const [
+        WallSegment(
+            start: GraphPoint(x: 20, y: 20), end: GraphPoint(x: 260, y: 20)),
+      ],
+      annotations: const [
+        GraphAnnotation(
+          id: 'pin',
+          kind: GraphAnnotationKind.photo,
+          point: GraphPoint(x: 80, y: 40),
+          label: 'Photo 1',
+          attachmentIds: ['photo'],
+        ),
+      ],
+      attachments: const [
+        GraphAttachment(
+          id: 'photo',
+          name: 'photo.png',
+          annotationId: 'pin',
+          blobKey: 'full',
+          thumbnailKey: 'thumb',
+        ),
+      ],
+    );
+    await repository.saveGraph(original, blobs: photoBytes);
+    final document = (await repository.loadGraph(original.id))!;
+    expect(document.isDirty, isFalse);
+    await tester.pumpWidget(MaterialApp(
+      home: GraphCanvasScreen(
+        document: document,
+        repository: repository,
+        portalService: portal,
+        portalKey: portalKey,
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    return document;
+  }
+
+  testWidgets('untouched device drawing retries with the same wall and photos',
+      (tester) async {
+    final portal = _FakeBugManPortalService()
+      ..saveError = Exception('Service unavailable.');
+    final repository = MemoryGraphRepository();
+    final document = await openDeviceDrawing(tester, repository, portal);
+    final before = document.toJson();
+
+    await chooseFileAction(tester, 'Save Graph to BugMan Graphs');
+    expect(portal.saveExistingKeys, [null]);
+    expect(find.text('Saved on this device. Service unavailable.'),
+        findsOneWidget);
+    expect(find.text('Open folder'), findsNothing);
+    expect(document.isDirty, isFalse);
+    expect((await repository.loadGraph(document.id))!.toJson(), before);
+    for (final entry in photoBytes.entries) {
+      expect(await repository.loadBlob(entry.key), entry.value);
+    }
+
+    portal.saveError = null;
+    await tester.tap(find.text('Retry save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Saved to Ops Brain for Bill-To 9901, Location 9902.'),
+        findsOneWidget);
+    expect(find.text('Open folder'), findsOneWidget);
+    await chooseFileAction(tester, 'Save Graph to BugMan Graphs');
+    expect(
+        find.text('Already saved to Ops Brain. No changes.'), findsOneWidget);
+    expect(portal.saveExistingKeys, [null, null]);
+    expect(portal.savedDocuments, [before, before]);
+    expect(portal.savedBlobs, [photoBytes, photoBytes]);
+    expect(document.toJson(), before);
+  });
+
+  testWidgets('an untouched editor cannot replace a newer device copy',
+      (tester) async {
+    final portal = _FakeBugManPortalService();
+    final repository = MemoryGraphRepository();
+    final document = await openDeviceDrawing(tester, repository, portal);
+    final newer = (await repository.loadGraph(document.id))!
+      ..replaceMetadata({'note': 'Saved in another tab'});
+    await repository.saveGraph(newer);
+
+    await chooseFileAction(tester, 'Save Graph to BugMan Graphs');
+    expect(find.textContaining('Reopen it before saving'), findsOneWidget);
+    expect(portal.saveCallCount, 0);
+    expect((await repository.loadGraph(document.id))!.toJson(), newer.toJson());
+    expect(await repository.loadBlob('full'), photoBytes['full']);
+  });
+
+  testWidgets('missing customer location offers Edit info without an upload',
+      (tester) async {
+    final portal = _FakeBugManPortalService();
+    final repository = MemoryGraphRepository();
+    final document =
+        await openDeviceDrawing(tester, repository, portal, location: '  ');
+    await chooseFileAction(tester, 'Save Graph to BugMan Graphs');
+    expect(find.textContaining('Choose an existing customer'), findsOneWidget);
+    await tester.tap(find.text('Edit info'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NewJobScreen), findsOneWidget);
+    await tester.tap(find.byTooltip('Cancel edits'));
+    await tester.pumpAndSettle();
+    expect(portal.saveCallCount, 0);
+    expect(document.isDirty, isFalse);
+    expect(await repository.loadBlob('full'), photoBytes['full']);
+  });
+
+  testWidgets('a missing photo blocks an incomplete first upload',
+      (tester) async {
+    final portal = _FakeBugManPortalService();
+    final repository = MemoryGraphRepository();
+    final document = await openDeviceDrawing(tester, repository, portal);
+    await repository.saveGraph(document, deletedBlobKeys: {'full'});
+    await chooseFileAction(tester, 'Save Graph to BugMan Graphs');
+    expect(find.textContaining('A photo is missing'), findsOneWidget);
+    expect(portal.saveCallCount, 0);
+    expect(await repository.loadBlob('thumb'), photoBytes['thumb']);
+    expect(document.attachments.single.id, 'photo');
+  });
+
+  testWidgets('a blank file key cannot confirm a first save or prevent retry',
+      (tester) async {
+    final portal = _FakeBugManPortalService()..savedKey = ' ';
+    final document = await openDeviceDrawing(
+        tester, MemoryGraphRepository(), portal,
+        portalKey: ' ');
+    await chooseFileAction(tester, 'Save Graph to BugMan Graphs');
+    expect(find.textContaining('did not confirm'), findsOneWidget);
+    expect(find.text('Open folder'), findsNothing);
+    portal.savedKey = 'synthetic/confirmed.bgraph';
+    await chooseFileAction(tester, 'Save Graph to BugMan Graphs');
+    expect(find.text('Open folder'), findsOneWidget);
+    expect(portal.saveExistingKeys, [null, null]);
+    expect(portal.savedDocuments, [document.toJson(), document.toJson()]);
   });
 
   testWidgets(
@@ -901,8 +1060,8 @@ void main() {
     final job = Job(
       customerName: 'Existing Graph Test',
       serviceAddress: '',
-      pestPacLocationNumber: '',
-      pestPacBillToNumber: '',
+      pestPacLocationNumber: '9902',
+      pestPacBillToNumber: '9901',
       serviceType: 'Inspection',
       createdBy: 'Widget Test',
       createdDate: DateTime(2026, 8, 6),
@@ -918,6 +1077,11 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
+
+    await chooseFileAction(tester, 'Save Graph to BugMan Graphs');
+    expect(
+        find.text('Already saved to Ops Brain. No changes.'), findsOneWidget);
+    expect(portal.saveCallCount, 0);
 
     document.setLayer('trace', const GraphLayerState(visible: true));
     await chooseFileAction(tester, 'Save Graph to BugMan Graphs');
@@ -1133,7 +1297,7 @@ void main() {
     await chooseFileAction(tester, 'Save Graph to BugMan Graphs');
     expect(portal.saveCallCount, 2);
     expect(portal.savedDocuments, [beforeSave, beforeSave]);
-    expect(portal.savedBlobKeys, [
+    expect(portal.savedBlobs.map((blobs) => blobs.keys.toSet()), [
       {'photo-1', 'photo-1-thumb'},
       {'photo-1', 'photo-1-thumb'},
     ]);
@@ -1177,7 +1341,7 @@ void main() {
 
     expect(portal.saveCallCount, 1);
     expect(portal.uploadExportCalls, isEmpty);
-    expect(find.textContaining('Graph could not be saved'), findsOneWidget);
+    expect(find.textContaining('Ops Brain graph save failed.'), findsOneWidget);
   });
 
   testWidgets(
@@ -2190,10 +2354,10 @@ class _FakePhotoPicker implements GraphPhotoPicker {
 }
 
 class _FakeBugManPortalService implements BugManPortalService {
-  final savedKey = 'company/BugMan Graphs Uploads/saved.bgraph';
+  String savedKey = 'company/BugMan Graphs Uploads/saved.bgraph';
   final saveExistingKeys = <String?>[];
   final savedDocuments = <Map<String, Object?>>[];
-  final savedBlobKeys = <Set<String>>[];
+  final savedBlobs = <Map<String, Uint8List>>[];
   final uploadExportCalls = <Map<String, Object?>>[];
   final customerFolderUrl =
       'https://ops.holloman-ext.com/bill-tos/BILL-9/locations/LOC-9'
@@ -2221,7 +2385,7 @@ class _FakeBugManPortalService implements BugManPortalService {
   }) async {
     saveCallCount += 1;
     savedDocuments.add(document.toJson());
-    savedBlobKeys.add(blobs.keys.toSet());
+    savedBlobs.add(Map.of(blobs));
     saveExistingKeys.add(existingKey);
     if (saveError != null) throw saveError!;
     if (existingKey != null && notFoundExistingKeys.contains(existingKey)) {
