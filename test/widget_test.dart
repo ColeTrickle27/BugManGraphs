@@ -1003,42 +1003,43 @@ void main() {
     expect(await repository.loadBlob('full'), photoBytes['full']);
   });
 
-  testWidgets('missing customer location offers Edit info without an upload',
-      (tester) async {
-    final portal = _FakeBugManPortalService();
-    final repository = MemoryGraphRepository();
-    final document =
-        await openDeviceDrawing(tester, repository, portal, location: '  ');
-    await chooseFileAction(tester, 'Save Graph to BugMan Graphs');
-    expect(find.textContaining('Choose an existing customer'), findsOneWidget);
-    await tester.tap(find.text('Edit info'));
-    await tester.pumpAndSettle();
-    expect(find.byType(NewJobScreen), findsOneWidget);
-    await tester.tap(find.byTooltip('Cancel edits'));
-    await tester.pumpAndSettle();
-    expect(portal.saveCallCount, 0);
-    expect(document.isDirty, isFalse);
-    expect(await repository.loadBlob('full'), photoBytes['full']);
-  });
+  for (final rejected in [false, true]) {
+    testWidgets(
+        rejected
+            ? 'a rejected customer location opens a fresh search'
+            : 'a missing customer location offers search without uploading',
+        (tester) async {
+      final portal = _FakeBugManPortalService();
+      if (rejected) {
+        portal.saveError = Exception(
+            'Choose an existing customer location before saving the graph online.');
+      }
+      final repository = MemoryGraphRepository();
+      final document = await openDeviceDrawing(tester, repository, portal,
+          location: rejected ? '9902' : '  ');
+      final before = document.toJson();
 
-  testWidgets('a rejected customer location offers editing instead of retry',
-      (tester) async {
-    final portal = _FakeBugManPortalService()
-      ..saveError = Exception(
-          'Choose an existing customer location before saving the graph online.');
-    final repository = MemoryGraphRepository();
-    final document = await openDeviceDrawing(tester, repository, portal);
-    await chooseFileAction(tester, 'Save Graph to BugMan Graphs');
-    expect(find.textContaining('Choose an existing customer'), findsOneWidget);
-    expect(find.text('Retry save'), findsNothing);
-    await tester.tap(find.text('Edit info'));
-    await tester.pumpAndSettle();
-    expect(find.byType(NewJobScreen), findsOneWidget);
-    expect(portal.saveExistingKeys, [null]);
-    expect(
-        (await repository.loadGraph(document.id))!.toJson(), document.toJson());
-    expect(await repository.loadBlob('full'), photoBytes['full']);
-  });
+      await chooseFileAction(tester, 'Save Graph to BugMan Graphs');
+      expect(
+          find.textContaining('Choose an existing customer'), findsOneWidget);
+      expect(find.text('Retry save'), findsNothing);
+      await tester.tap(find.text('Edit info'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Choose the location in Customer Files'),
+          findsOneWidget);
+      expect(find.textContaining('Location: 9902'), findsNothing);
+      final existing = find.widgetWithText(ChoiceChip, 'Existing Customer');
+      expect(tester.widget<ChoiceChip>(existing).selected, isTrue);
+
+      await tester.tap(find.byTooltip('Cancel edits'));
+      await tester.pumpAndSettle();
+      expect(portal.saveExistingKeys, rejected ? [null] : isEmpty);
+      expect(document.isDirty, isFalse);
+      expect(document.toJson(), before);
+      expect((await repository.loadGraph(document.id))!.toJson(), before);
+      expect(await repository.loadBlob('full'), photoBytes['full']);
+    });
+  }
 
   testWidgets('a missing photo blocks an incomplete first upload',
       (tester) async {

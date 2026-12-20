@@ -6200,7 +6200,10 @@ class _GraphCanvasScreenState extends State<GraphCanvasScreen> {
       severity: _CanvasMessageSeverity.warning,
       action: SnackBarAction(
         label: 'Edit info',
-        onPressed: _editGraphInformation,
+        onPressed: () => _editGraphInformation(
+          resolutionWarning: 'Choose the location in Customer Files. '
+              'Tap Save Changes, then save the drawing.',
+        ),
       ),
     );
   }
@@ -7275,7 +7278,7 @@ class _GraphCanvasScreenState extends State<GraphCanvasScreen> {
     );
   }
 
-  Future<void> _editGraphInformation() async {
+  Future<void> _editGraphInformation({String? resolutionWarning}) async {
     final customer = _document.customer;
     final initial = Job(
       id: _document.id,
@@ -7299,6 +7302,7 @@ class _GraphCanvasScreenState extends State<GraphCanvasScreen> {
           height: MediaQuery.sizeOf(context).height * 0.86,
           child: NewJobScreen(
             initialJob: initial,
+            resolutionWarning: resolutionWarning,
             editOnly: true,
             asDialog: true,
             onCreateJob: (_) {},
