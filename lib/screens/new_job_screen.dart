@@ -58,10 +58,9 @@ class NewJobScreen extends StatefulWidget {
   /// fields are pre-filled and locked instead of requiring a fresh search.
   final CustomerLocation? preselectedLocation;
 
-  /// Set when a deep link supplied a Bill-To/Location that could not be
-  /// resolved against Ops Brain (not found, or the lookup failed). Shown
-  /// as a warning banner; the technician must search or enter manually --
-  /// the unresolved identifiers themselves are never used.
+  /// Shown when Ops Brain could not resolve the location for a deep link
+  /// or drawing. The technician must search or enter details manually.
+  /// The unresolved identifiers are never used.
   final String? resolutionWarning;
 
   /// Overrides the Customer Files service used for search. Exposed for
@@ -279,7 +278,13 @@ class _NewJobScreenState extends State<NewJobScreen> {
       _pestPacLocationController.text = initialJob.pestPacLocationNumber;
       _pestPacBillToController.text = initialJob.pestPacBillToNumber;
       _createdByController.text = initialJob.createdBy;
-      if (initialJob.pestPacBillToNumber.isNotEmpty &&
+      // A rejected location needs a fresh search even when both numbers
+      // were supplied. Canceling leaves the original drawing untouched.
+      if (widget.resolutionWarning != null) {
+        _manualEntryOverride = false;
+        _pestPacBillToController.clear();
+        _pestPacLocationController.clear();
+      } else if (initialJob.pestPacBillToNumber.isNotEmpty &&
           initialJob.pestPacLocationNumber.isNotEmpty) {
         _selectedLocation = CustomerLocation(
           billToNumber: initialJob.pestPacBillToNumber,

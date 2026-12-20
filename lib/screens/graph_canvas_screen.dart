@@ -16,6 +16,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:http/http.dart' show ClientException;
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../editor/editor_interaction_controller.dart';
@@ -413,7 +414,8 @@ class _GraphCanvasScreenState extends State<GraphCanvasScreen> {
             : GraphDraftEditorRepository(widget.cloudDraftSession!);
     _photoPicker = widget.photoPicker ?? createGraphPhotoPicker();
     _portalService = widget.portalService ?? createBugManPortalService();
-    _portalKey = widget.portalKey;
+    final portalKey = widget.portalKey?.trim();
+    _portalKey = portalKey == '' ? null : portalKey;
     _interaction = EditorInteractionController();
     _transformationController.addListener(_viewportChanged);
     _document.addListener(_handleDocumentChanged);
@@ -6117,14 +6119,17 @@ class _GraphCanvasScreenState extends State<GraphCanvasScreen> {
       _showCanvasMessage('A graph save is already in progress.');
       return false;
     }
-    if (!_document.isDirty && _cloudSession == null) {
+    // Opening a device copy clears isDirty, even if it has never reached
+    // Customer Files. Account drafts track edits separately from publication.
+    final unchanged = !_document.isDirty && _cloudSession == null;
+    if (unchanged && _portalService.isAvailable && _portalKey != null) {
       _showCanvasMessage(
-        'No changes to save',
-        severity: _CanvasMessageSeverity.info,
+        'Already saved to Ops Brain. No changes.',
+        action: _openCustomerFolderAction(),
       );
       return false;
     }
-    if (_portalKey != null) {
+    if (!unchanged && _portalKey != null) {
       final choice = await _confirmOverwriteOrSaveAsNew();
       if (choice == null ||
           choice == _SaveConflictChoice.cancel ||
@@ -6188,6 +6193,66 @@ class _GraphCanvasScreenState extends State<GraphCanvasScreen> {
   bool _isGraphNotFoundError(Object error) =>
       error.toString().contains('Saved graph not found.');
 
+  void _showSaveLocationRequired() {
+    _showCanvasMessage(
+      'Saved on this device only. Choose an existing customer and '
+      'location, then tap Save again.',
+      severity: _CanvasMessageSeverity.warning,
+      action: SnackBarAction(
+        label: 'Edit info',
+        onPressed: () => _editGraphInformation(
+          resolutionWarning: 'Choose the location in Customer Files. '
+              'Tap Save Changes, then save the drawing.',
+        ),
+      ),
+    );
+  }
+
+  // Upload an untouched device drawing without rewriting it or pruning its
+  // photos. Another tab may have saved a different version since we opened it.
+  Future<_DeviceCopy> _checkDeviceCopy() async {
+    final stored = await _repository.loadGraph(_document.id);
+    if (stored == null) return _DeviceCopy.missing;
+    try {
+      if (!mounted || _document.isDirty) return _DeviceCopy.changed;
+      if (jsonEncode(stored.toJson()) == jsonEncode(_document.toJson())) {
+        return _DeviceCopy.unchanged;
+      }
+      // Older documents can acquire generated annotation IDs on each load.
+      final source = _document.serializationState;
+      if (_document.revision == 0 &&
+          source.isNotEmpty &&
+          jsonEncode(source) == jsonEncode(stored.serializationState)) {
+        return _DeviceCopy.unchanged;
+      }
+      return _DeviceCopy.changed;
+    } finally {
+      if (!identical(stored, _document)) stored.dispose();
+    }
+  }
+
+  void _removeUnreferencedAttachments() {
+    final referencedAttachmentIds =
+        _annotations.expand((annotation) => annotation.attachmentIds).toSet();
+    final retainedAttachments = _document.attachments
+        .where(
+          (attachment) => referencedAttachmentIds.contains(attachment.id),
+        )
+        .toList();
+    for (final attachment in _document.attachments) {
+      if (!referencedAttachmentIds.contains(attachment.id)) {
+        _pendingPhotoBlobs.remove(attachment.blobKey);
+        _pendingPhotoBlobs.remove(attachment.thumbnailKey);
+        _deletedPhotoBlobKeys
+          ..add(attachment.blobKey)
+          ..add(attachment.thumbnailKey);
+      }
+    }
+    if (retainedAttachments.length != _document.attachments.length) {
+      _document.replaceAttachments(retainedAttachments);
+    }
+  }
+
   Future<bool> _saveDocument() async {
     if (_publicationInFlight) {
       _showCanvasMessage('A graph save is already in progress.');
@@ -6203,37 +6268,44 @@ class _GraphCanvasScreenState extends State<GraphCanvasScreen> {
         throw StateError(
             'Sign in to the original account to publish this graph.');
       }
-      final referencedAttachmentIds =
-          _annotations.expand((annotation) => annotation.attachmentIds).toSet();
-      final retainedAttachments = _document.attachments
-          .where(
-            (attachment) => referencedAttachmentIds.contains(attachment.id),
-          )
-          .toList();
-      for (final attachment in _document.attachments) {
-        if (!referencedAttachmentIds.contains(attachment.id)) {
-          _pendingPhotoBlobs.remove(attachment.blobKey);
-          _pendingPhotoBlobs.remove(attachment.thumbnailKey);
-          _deletedPhotoBlobKeys
-            ..add(attachment.blobKey)
-            ..add(attachment.thumbnailKey);
+      final firstUpload = _portalService.isAvailable &&
+          _portalKey == null &&
+          _cloudSession == null;
+      if (!_document.isDirty &&
+          _cloudSession == null &&
+          (firstUpload || !_portalService.isAvailable)) {
+        final copy = await _checkDeviceCopy();
+        if (!mounted) return false;
+        if (copy == _DeviceCopy.changed) {
+          _showCanvasMessage(
+            _document.isDirty
+                ? 'The drawing changed during Save. Tap Save again.'
+                : 'This drawing changed on this device. Reopen it before saving.',
+            severity: _CanvasMessageSeverity.warning,
+          );
+          return false;
+        }
+        savedOnDevice = copy == _DeviceCopy.unchanged;
+        if (savedOnDevice && !_portalService.isAvailable) {
+          _showCanvasMessage('Already saved on this device. No changes.');
+          return false;
         }
       }
-      if (retainedAttachments.length != _document.attachments.length) {
-        _document.replaceAttachments(retainedAttachments);
-      }
+      if (!savedOnDevice) _removeUnreferencedAttachments();
       publishingState = jsonEncode(_document.toJson());
       publishingDocument = GraphDocument.fromJson(
           (jsonDecode(publishingState) as Map).cast<String, Object?>());
       final portalBlobs = _portalService.isAvailable
-          ? await _collectPortalBlobs()
+          ? await _collectPortalBlobs(publishingDocument)
           : const <String, Uint8List>{};
-      await _repository.saveGraph(
-        _document,
-        blobs: _pendingPhotoBlobs,
-        deletedBlobKeys: _deletedPhotoBlobKeys,
-      );
-      savedOnDevice = true;
+      if (!savedOnDevice) {
+        await _repository.saveGraph(
+          _document,
+          blobs: _pendingPhotoBlobs,
+          deletedBlobKeys: _deletedPhotoBlobKeys,
+        );
+        savedOnDevice = true;
+      }
       if (_cloudSession?.workspace.account.active == false) {
         throw StateError(
             'Sign in to the original account to publish this graph.');
@@ -6242,6 +6314,22 @@ class _GraphCanvasScreenState extends State<GraphCanvasScreen> {
       PortalUploadResult? portalResult;
       var recoveredAsNew = false;
       if (_portalService.isAvailable) {
+        final customer = publishingDocument.customer;
+        if (firstUpload &&
+            (customer.pestPacBillToNumber.trim().isEmpty ||
+                customer.pestPacLocationNumber.trim().isEmpty)) {
+          if (mounted) _showSaveLocationRequired();
+          return false;
+        }
+        if (portalBlobs == null) {
+          if (!mounted) return false;
+          _showCanvasMessage(
+            'A photo is missing on this device. Check the original photo '
+            'before saving to Ops Brain.',
+            severity: _CanvasMessageSeverity.error,
+          );
+          return false;
+        }
         try {
           portalResult = await _portalService.saveGraph(
             publishingDocument,
@@ -6285,6 +6373,9 @@ class _GraphCanvasScreenState extends State<GraphCanvasScreen> {
           }
         }
       }
+      if (portalResult != null && portalResult.key.trim().isEmpty) {
+        throw const FormatException('Ops Brain did not return a file key.');
+      }
       if (portalResult != null && publishingSession != null) {
         await publishingSession.updatePortalKey(portalResult.key);
       }
@@ -6308,6 +6399,14 @@ class _GraphCanvasScreenState extends State<GraphCanvasScreen> {
           'Brain (it may have been renamed or removed) -- saved your '
           'changes as a new file instead.',
           severity: _CanvasMessageSeverity.warning,
+          action: _openCustomerFolderAction(),
+        );
+      } else if (firstUpload && portalResult != null) {
+        final customer = publishingDocument.customer;
+        _showCanvasMessage(
+          'Saved to Ops Brain for Bill-To ${customer.pestPacBillToNumber}, '
+          'Location ${customer.pestPacLocationNumber}.',
+          severity: _CanvasMessageSeverity.success,
           action: _openCustomerFolderAction(),
         );
       } else {
@@ -6348,10 +6447,32 @@ class _GraphCanvasScreenState extends State<GraphCanvasScreen> {
         );
         return false;
       }
-      _showCanvasMessage(
-        'Graph could not be saved: $error',
-        severity: _CanvasMessageSeverity.error,
-      );
+      if (savedOnDevice && _portalKey == null && _cloudSession == null) {
+        final reason = error is ClientException || error is FormatException
+            ? 'Ops Brain did not confirm the save.'
+            : error.toString().replaceFirst(RegExp(r'^Exception: '), '');
+        // Ops Brain returns a message when both numbers are present but the
+        // pair no longer resolves. Retrying those same numbers cannot help.
+        if (reason ==
+            'Choose an existing customer location before saving '
+                'the graph online.') {
+          _showSaveLocationRequired();
+          return false;
+        }
+        _showCanvasMessage(
+          'Saved on this device. $reason',
+          severity: _CanvasMessageSeverity.error,
+          action: SnackBarAction(
+            label: 'Retry save',
+            onPressed: _handleGraphFileSaveTapped,
+          ),
+        );
+      } else {
+        _showCanvasMessage(
+          'Graph could not be saved: $error',
+          severity: _CanvasMessageSeverity.error,
+        );
+      }
       return false;
     } finally {
       publishingDocument?.dispose();
@@ -6613,17 +6734,25 @@ class _GraphCanvasScreenState extends State<GraphCanvasScreen> {
     _beginInlineTextEditing(index);
   }
 
-  Future<Map<String, Uint8List>> _collectPortalBlobs() async {
+  Future<Map<String, Uint8List>?> _collectPortalBlobs(
+    GraphDocument document,
+  ) async {
+    final ids = document.attachments.map((attachment) => attachment.id).toSet();
+    if (document.annotations
+        .expand((annotation) => annotation.attachmentIds)
+        .any((id) => !ids.contains(id))) {
+      return null;
+    }
     final blobs = <String, Uint8List>{};
     final blobKeys = <String>{
-      for (final attachment in _document.attachments)
-        if (attachment.blobKey.isNotEmpty) attachment.blobKey,
-      for (final attachment in _document.attachments)
+      for (final attachment in document.attachments) attachment.blobKey,
+      for (final attachment in document.attachments)
         if (attachment.thumbnailKey.isNotEmpty) attachment.thumbnailKey,
     };
     for (final key in blobKeys) {
       final bytes = _pendingPhotoBlobs[key] ?? await _repository.loadBlob(key);
-      if (bytes != null) blobs[key] = bytes;
+      if (bytes == null || bytes.isEmpty) return null;
+      blobs[key] = bytes;
     }
     return blobs;
   }
@@ -7149,7 +7278,7 @@ class _GraphCanvasScreenState extends State<GraphCanvasScreen> {
     );
   }
 
-  Future<void> _editGraphInformation() async {
+  Future<void> _editGraphInformation({String? resolutionWarning}) async {
     final customer = _document.customer;
     final initial = Job(
       id: _document.id,
@@ -7173,6 +7302,7 @@ class _GraphCanvasScreenState extends State<GraphCanvasScreen> {
           height: MediaQuery.sizeOf(context).height * 0.86,
           child: NewJobScreen(
             initialJob: initial,
+            resolutionWarning: resolutionWarning,
             editOnly: true,
             asDialog: true,
             onCreateJob: (_) {},
@@ -12046,6 +12176,8 @@ enum _PhotoSource { files, camera }
 // otherwise silently overwrite a graph already saved to Holloman Ops
 // Brain.
 enum _SaveConflictChoice { overwrite, saveAsNew, cancel }
+
+enum _DeviceCopy { missing, unchanged, changed }
 
 enum _EditorFileAction {
   editGraphInformation,
