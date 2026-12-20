@@ -1021,6 +1021,25 @@ void main() {
     expect(await repository.loadBlob('full'), photoBytes['full']);
   });
 
+  testWidgets('a rejected customer location offers editing instead of retry',
+      (tester) async {
+    final portal = _FakeBugManPortalService()
+      ..saveError = Exception(
+          'Choose an existing customer location before saving the graph online.');
+    final repository = MemoryGraphRepository();
+    final document = await openDeviceDrawing(tester, repository, portal);
+    await chooseFileAction(tester, 'Save Graph to BugMan Graphs');
+    expect(find.textContaining('Choose an existing customer'), findsOneWidget);
+    expect(find.text('Retry save'), findsNothing);
+    await tester.tap(find.text('Edit info'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NewJobScreen), findsOneWidget);
+    expect(portal.saveExistingKeys, [null]);
+    expect(
+        (await repository.loadGraph(document.id))!.toJson(), document.toJson());
+    expect(await repository.loadBlob('full'), photoBytes['full']);
+  });
+
   testWidgets('a missing photo blocks an incomplete first upload',
       (tester) async {
     final portal = _FakeBugManPortalService();

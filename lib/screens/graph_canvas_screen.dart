@@ -6193,6 +6193,18 @@ class _GraphCanvasScreenState extends State<GraphCanvasScreen> {
   bool _isGraphNotFoundError(Object error) =>
       error.toString().contains('Saved graph not found.');
 
+  void _showSaveLocationRequired() {
+    _showCanvasMessage(
+      'Saved on this device only. Choose an existing customer and '
+      'location, then tap Save again.',
+      severity: _CanvasMessageSeverity.warning,
+      action: SnackBarAction(
+        label: 'Edit info',
+        onPressed: _editGraphInformation,
+      ),
+    );
+  }
+
   // Upload an untouched device drawing without rewriting it or pruning its
   // photos. Another tab may have saved a different version since we opened it.
   Future<_DeviceCopy> _checkDeviceCopy() async {
@@ -6303,16 +6315,7 @@ class _GraphCanvasScreenState extends State<GraphCanvasScreen> {
         if (firstUpload &&
             (customer.pestPacBillToNumber.trim().isEmpty ||
                 customer.pestPacLocationNumber.trim().isEmpty)) {
-          if (!mounted) return false;
-          _showCanvasMessage(
-            'Saved on this device only. Choose an existing customer and '
-            'location, then tap Save again.',
-            severity: _CanvasMessageSeverity.warning,
-            action: SnackBarAction(
-              label: 'Edit info',
-              onPressed: _editGraphInformation,
-            ),
-          );
+          if (mounted) _showSaveLocationRequired();
           return false;
         }
         if (portalBlobs == null) {
@@ -6445,6 +6448,14 @@ class _GraphCanvasScreenState extends State<GraphCanvasScreen> {
         final reason = error is ClientException || error is FormatException
             ? 'Ops Brain did not confirm the save.'
             : error.toString().replaceFirst(RegExp(r'^Exception: '), '');
+        // Ops Brain returns a message when both numbers are present but the
+        // pair no longer resolves. Retrying those same numbers cannot help.
+        if (reason ==
+            'Choose an existing customer location before saving '
+                'the graph online.') {
+          _showSaveLocationRequired();
+          return false;
+        }
         _showCanvasMessage(
           'Saved on this device. $reason',
           severity: _CanvasMessageSeverity.error,
