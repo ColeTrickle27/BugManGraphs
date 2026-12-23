@@ -13,6 +13,8 @@ import '../services/cloud_graph_history.dart';
 import '../services/cloud_graph_history_factory.dart';
 import '../services/bugman_portal_service.dart';
 import '../services/bugman_portal_service_factory.dart';
+import '../services/portal_sign_in.dart';
+import '../services/standalone_graph_transfer.dart';
 import 'cloud_graph_history_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -22,6 +24,7 @@ class HomeScreen extends StatefulWidget {
     this.cloudDraftWorkspace,
     this.cloudHistoryService,
     this.portalService,
+    this.openStandaloneGraph,
     super.key,
   });
 
@@ -30,6 +33,7 @@ class HomeScreen extends StatefulWidget {
   final GraphDraftWorkspace? cloudDraftWorkspace;
   final CloudGraphHistoryService? cloudHistoryService;
   final BugManPortalService? portalService;
+  final OpenStandaloneGraph? openStandaloneGraph;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -40,6 +44,9 @@ class _HomeScreenState extends State<HomeScreen> {
       widget.cloudHistoryService ?? createCloudGraphHistoryService();
   late final BugManPortalService _portal =
       widget.portalService ?? createBugManPortalService();
+  late final OpenStandaloneGraph? _standalone = widget.openStandaloneGraph ??
+      createStandaloneGraphOpener(widget.repository, _portal);
+  bool _openingStandalone = false;
 
   @override
   void dispose() {
@@ -126,7 +133,8 @@ class _HomeScreenState extends State<HomeScreen> {
             final graphs = snapshot.data ?? const <SavedGraphSummary>[];
             if (graphs.isEmpty) return const _EmptyJobsState();
             return ListView.separated(
-              padding: const EdgeInsets.all(16),
+              padding: EdgeInsets.fromLTRB(
+                  16, 16, 16, _standalone == null ? 16 : 88),
               itemCount: graphs.length,
               separatorBuilder: (context, index) => const SizedBox(height: 12),
               itemBuilder: (context, index) {
@@ -137,6 +145,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   onEdit: graph.isPersisted ? () => _editGraph(graph) : null,
                   onDelete:
                       graph.isPersisted ? () => _deleteGraph(graph) : null,
+                  onOpenStandalone: graph.isPersisted && _standalone != null
+                      ? () => _openStandalone(graph)
+                      : null,
                 );
               },
             );
@@ -156,6 +167,72 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _openStandalone(SavedGraphSummary graph) async {
+    if (_openingStandalone) return;
+    _openingStandalone = true;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const PopScope(
+        canPop: false,
+        child: AlertDialog(
+          title: Text('Opening standalone Graphs…'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            LinearProgressIndicator(),
+            SizedBox(height: 16),
+            Text('Checking the editable copy in Customer Files. '
+                'Your original stays on this device.'),
+          ]),
+        ),
+      ),
+    );
+    Object? failure;
+    try {
+      await _standalone!(graph);
+    } catch (error) {
+      failure = error;
+    } finally {
+      _openingStandalone = false;
+      if (mounted) Navigator.of(context, rootNavigator: true).pop();
+    }
+    if (!mounted || failure == null) return;
+    final issue = failure is StandaloneGraphIssue
+        ? failure
+        : StandaloneGraphIssue.unconfirmed;
+    final signIn =
+        failure is PortalAuthenticationException ? failure.signInUrl : null;
+    final message = signIn == null
+        ? issue.message
+        : 'Sign in to Ops Brain in a new tab, then return here and try again.';
+    final retry = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('Couldn’t open standalone Graphs'),
+        content:
+            Text('$message\n\nYour original drawing is still on this device.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close')),
+          if (signIn != null)
+            FilledButton(
+              onPressed: () {
+                openPortalSignIn(signIn);
+                Navigator.pop(context);
+              },
+              child: const Text('Sign in in new tab'),
+            )
+          else if (issue == StandaloneGraphIssue.unconfirmed)
+            FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Try again')),
+        ],
+      ),
+    );
+    if (mounted && retry == true) await _openStandalone(graph);
   }
 
   Future<void> _openGraph(SavedGraphSummary summary) async {
@@ -350,12 +427,14 @@ class _JobCard extends StatelessWidget {
     required this.onTap,
     this.onEdit,
     this.onDelete,
+    this.onOpenStandalone,
   });
 
   final Job job;
   final VoidCallback onTap;
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
+  final VoidCallback? onOpenStandalone;
 
   @override
   Widget build(BuildContext context) {
@@ -447,6 +526,18 @@ class _JobCard extends StatelessWidget {
                   spacing: 8,
                   runSpacing: 8,
                   children: chips,
+                ),
+              ],
+              if (onOpenStandalone != null) ...[
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: onOpenStandalone,
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(64, 48),
+                    visualDensity: VisualDensity.standard,
+                  ),
+                  icon: const Icon(Icons.open_in_browser),
+                  label: const Text('Open in standalone Graphs'),
                 ),
               ],
             ],
