@@ -4,7 +4,7 @@
 // Keep the production editor from reusing a prior release's stable
 // main.dart.js URL. Flutter's generated service worker and the browser cache
 // can otherwise keep an older Graphs build alive for hours after deployment.
-const bugManRelease = '20261216-saved-drawing-back';
+const bugManRelease = '20261223-standalone-recovery';
 for (const build of _flutter.buildConfig.builds) {
   if (build.mainJsPath) {
     build.mainJsPath = `${build.mainJsPath}?release=${bugManRelease}`;
@@ -23,7 +23,12 @@ _flutter.loader.load({
     try {
       const runner = await engineInitializer.initializeEngine(config);
       await runner.runApp();
-      window.bugManStartup?.complete();
+      if (window.bugManStartup?.complete) {
+        window.bugManStartup.complete();
+      } else {
+        // A missing or stale setup script must not hide a working editor.
+        document.getElementById('bugman-startup')?.remove();
+      }
     } catch (error) {
       console.error('BugMan Graphs startup failed', error);
       window.bugManStartup?.fail();
